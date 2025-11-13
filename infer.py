@@ -4,14 +4,16 @@ import argparse
 import tensorflow as tf
 from ultralytics import YOLO
 
-CLASS_LABELS = ['Angry', 'Contempt', 'Disgust', 'Fear',
-                'Happy', 'Neutral', 'Sad', "Surprise"]
+CLASS_LABELS = ['Angry', 'Fear',
+                'Happy', 'Neutral', 'Sad']
 
 MIN_FACE_SIZE = 30  # ignora detecções muito pequenas (pixels)
 TOLERANCE = 10  # tolerância para expandir a caixa delimitadora (pixels)
 
+
 def clamp(v, mn, mx):
     return max(mn, min(mx, v))
+
 
 def main(args):
     print(f"Carregando modelo YOLO {args.face_model}...")
@@ -78,7 +80,8 @@ def main(args):
 
             cls_id = int(np.argmax(preds, axis=1)[0])
             conf = float(preds[0][cls_id])
-            label = CLASS_LABELS[cls_id] if cls_id < len(CLASS_LABELS) else str(cls_id)
+            label = CLASS_LABELS[cls_id] if cls_id < len(
+                CLASS_LABELS) else str(cls_id)
 
             cv.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
             cv.putText(frame, f"{label} ({conf:.2f})", (x1, max(y1 - 10, 0)),
@@ -95,9 +98,13 @@ def main(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Execução do modelo de detecção de emoções")
-    parser.add_argument("--model", type=str, default="best_model_final.h5", help="Modelo treinado (default: best_model_final.h5)")
-    parser.add_argument("--device", type=str, default="cpu", help="Dispositivo (ex.: 'cuda' ou 'cpu', default: cpu)")
-    parser.add_argument("--face_model", type=str, default="yolov8n-face.pt", help="Modelo de rostos YOLO (default: yolov8n-face.pt)")
+    parser = argparse.ArgumentParser(
+        description="Execução do modelo de detecção de emoções")
+    parser.add_argument("--model", type=str, default="best_model_final.h5",
+                        help="Modelo treinado (default: best_model_final.h5)")
+    parser.add_argument("--device", type=str, default="cpu",
+                        help="Dispositivo (ex.: 'cuda' ou 'cpu', default: cpu)")
+    parser.add_argument("--face_model", type=str, default="yolov8n-face.pt",
+                        help="Modelo de rostos YOLO (default: yolov8n-face.pt)")
     args = parser.parse_args()
     main(args)
