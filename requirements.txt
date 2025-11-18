@@ -1,0 +1,9 @@
+PySide6
+SQLAlchemy
+numpy
+opencv-python
+pyqtgraph
+sounddevice
+tensorflow
+ultralytics
+pyaudio
