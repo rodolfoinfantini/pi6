@@ -8,8 +8,10 @@ from threading import Thread
 import cv2
 import numpy as np
 import pyqtgraph as pg
+import sounddevice as sd
+import pyaudio
 from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices
 from PySide6.QtMultimediaWidgets import QVideoWidget
 
 from sqlalchemy import Float
@@ -26,6 +28,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.resize(1000, 600)
 
         self.db = SessionLocal()
+        self.preview_cap = None
 
         # Left: patients list and actions
         left = QtWidgets.QWidget()
@@ -73,6 +76,16 @@ class MainWindow(QtWidgets.QMainWindow):
         right = QtWidgets.QWidget()
         right_layout = QtWidgets.QVBoxLayout(right)
 
+        # Dropdowns for camera and mic
+        devices_layout = QtWidgets.QHBoxLayout()
+        self.cam_selector = QtWidgets.QComboBox()
+        self.mic_selector = QtWidgets.QComboBox()
+        devices_layout.addWidget(QtWidgets.QLabel("Câmera:"))
+        devices_layout.addWidget(self.cam_selector)
+        devices_layout.addWidget(QtWidgets.QLabel("Microfone:"))
+        devices_layout.addWidget(self.mic_selector)
+        right_layout.addLayout(devices_layout)
+
         self.video_label = QtWidgets.QLabel()
         self.video_label.setFixedSize(640, 480)
         self.video_label.setStyleSheet("background-color: black;")
@@ -87,6 +100,8 @@ class MainWindow(QtWidgets.QMainWindow):
         hl.addWidget(left, 1)
         hl.addWidget(right, 2)
         self.setCentralWidget(central)
+
+        self.populate_devices()
 
         self.worker = CaptureWorker(
             sample_fps=config.SAMPLE_FPS, save_video=config.SAVE_VIDEO)
@@ -107,6 +122,91 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.current_session_db_id = None
         self.is_capturing = False
+
+        # Preview Timer
+        self.preview_timer = QtCore.QTimer(self)
+        self.preview_timer.timeout.connect(self.update_preview_frame)
+        self.cam_selector.currentIndexChanged.connect(
+            self.on_camera_selection_changed)
+        self.on_camera_selection_changed()
+
+    def get_available_cameras(self):
+        cam_list = []
+        for i in range(10):
+            cap = cv2.VideoCapture(i)
+            if cap.isOpened():
+                name = f"Camera {i}"
+                cam_list.append((i, name))
+                cap.release()
+        return cam_list
+
+    def get_available_microphones(self):
+        mics = []
+        pa = pyaudio.PyAudio()
+        for i in range(pa.get_device_count()):
+            device_info = pa.get_device_info_by_index(i)
+            if device_info['maxInputChannels'] != 0 and device_info['hostApi'] == 0:
+                mics.append((i, device_info['name']))
+        pa.terminate()
+        return mics
+        # p = pyaudio.PyAudio()
+        # info = p.get_host_api_info_by_index(0)
+        # num_devices = info.get('deviceCount')
+        # mics = []
+        #
+        # print("Available Microphones:")
+        # for i in range(num_devices):
+        #     device_info = p.get_device_info_by_host_api_device_index(0, i)
+        #     if device_info.get('maxInputChannels') > 0:
+        #         mics.append(
+        #             (device_info.get('index'), device_info.get('name')))
+        # p.terminate()
+        # return mics
+
+    def populate_devices(self):
+        self.cam_selector.clear()
+        self.mic_selector.clear()
+        for index, name in self.get_available_cameras():
+            self.cam_selector.addItem(name, userData=index)
+        for index, name in self.get_available_microphones():
+            self.mic_selector.addItem(name, userData=index)
+
+    def on_camera_selection_changed(self):
+        if self.is_capturing:
+            return
+        self.start_preview()
+
+    def start_preview(self):
+        self.stop_preview()
+        cam_index = self.cam_selector.currentData()
+        if cam_index is not None:
+            self.preview_cap = cv2.VideoCapture(cam_index)
+            if self.preview_cap.isOpened():
+                self.preview_timer.start(1000 // 30)  # 30 FPS
+            else:
+                self.video_label.setText("Erro ao abrir câmera")
+                self.video_label.setStyleSheet(
+                    "background-color: black; color: red;")
+
+    def stop_preview(self):
+        self.preview_timer.stop()
+        if self.preview_cap:
+            self.preview_cap.release()
+            self.preview_cap = None
+        self.video_label.clear()
+        self.video_label.setStyleSheet("background-color: black;")
+
+    def update_preview_frame(self):
+        if self.preview_cap and self.preview_cap.isOpened():
+            ret, frame_bgr = self.preview_cap.read()
+            if ret:
+                h, w = frame_bgr.shape[:2]
+                rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+                img = QtGui.QImage(
+                    rgb.data, w, h, 3 * w, QtGui.QImage.Format_RGB888)
+                pix = QtGui.QPixmap.fromImage(img).scaled(
+                    self.video_label.size(), QtCore.Qt.KeepAspectRatio)
+                self.video_label.setPixmap(pix)
 
     def load_patients(self):
         self.patient_list.clear()
@@ -167,6 +267,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         pid = it.data(QtCore.Qt.UserRole)
 
+        self.stop_preview()
+
         s = SessionModel(patient_id=pid)
         self.db.add(s)
         self.db.commit()
@@ -179,21 +281,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self.is_capturing = True
         self.comment_input.setEnabled(True)
         self.btn_add_comment.setEnabled(True)
+        self.cam_selector.setEnabled(False)
+        self.mic_selector.setEnabled(False)
+
+        cam_index = self.cam_selector.currentData()
+        mic_index = self.mic_selector.currentData()
 
         Thread(target=self.worker.start, args=(
-            self.current_session_db_id,), daemon=True).start()
+            self.current_session_db_id, cam_index, mic_index), daemon=True).start()
 
     def stop_session(self):
         if not self.is_capturing:
             return
         self.log_message("Parando sessão...")
         self.worker.stop()
-        self.is_capturing = False
-        self.comment_input.setEnabled(False)
-        self.btn_add_comment.setEnabled(False)
-        self.btn_start.setEnabled(True)
-        self.btn_stop.setEnabled(False)
-        self.load_sessions_for_selected_patient()
+        # on_worker_finished will handle UI changes
 
     def add_comment_clicked(self):
         text = self.comment_input.text().strip()
@@ -261,11 +363,17 @@ class MainWindow(QtWidgets.QMainWindow):
     def on_worker_finished(self):
         self.log_message("Finalizado")
         self.is_capturing = False
+        self.comment_input.setEnabled(False)
+        self.btn_add_comment.setEnabled(False)
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
+        self.cam_selector.setEnabled(True)
+        self.mic_selector.setEnabled(True)
         self.load_sessions_for_selected_patient()
+        self.start_preview()
 
     def closeEvent(self, event):
+        self.stop_preview()
         if self.is_capturing:
             self.worker.stop()
         self.db.close()

@@ -44,7 +44,7 @@ class CaptureWorker(QtCore.QObject):
         self.final_video_path = None
         self.session_db_id = None
 
-    def start(self, session_db_id=None):
+    def start(self, session_db_id=None, cam_index=0, mic_index=0):
         self._stop_event.clear()
         self.results = []
         self.session_db_id = session_db_id
@@ -54,7 +54,7 @@ class CaptureWorker(QtCore.QObject):
         self.start_time = time.time()
 
         self.capture_thread = Thread(
-            target=self._run_capture_loop, daemon=True)
+            target=self._run_capture_loop, args=(cam_index, mic_index), daemon=True)
         self.ai_thread = Thread(target=self._run_ai_loop, daemon=True)
 
         self.capture_thread.start()
@@ -74,7 +74,7 @@ class CaptureWorker(QtCore.QObject):
         self.save_results(self.results)
         self.finished.emit()
 
-    def _run_capture_loop(self):
+    def _run_capture_loop(self, cam_index, mic_index):
         """
         Thread 1: Captura áudio e vídeo em sincronia.
         """
@@ -92,7 +92,7 @@ class CaptureWorker(QtCore.QObject):
             # (Ex: 44100 / 20fps = 2205 samples por chunk)
             audio_frames_per_loop = int(config.AUDIO_RATE / target_fps)
 
-            cap = cv2.VideoCapture(0)
+            cap = cv2.VideoCapture(cam_index)
             if not cap.isOpened():
                 raise Exception("Não foi possível abrir a câmera.")
 
@@ -105,6 +105,7 @@ class CaptureWorker(QtCore.QObject):
                 channels=config.AUDIO_CHANNELS,
                 rate=config.AUDIO_RATE,
                 input=True,
+                input_device_index=mic_index,
                 frames_per_buffer=audio_frames_per_loop
             )
 
@@ -324,7 +325,7 @@ class CaptureWorker(QtCore.QObject):
         except subprocess.CalledProcessError as e:
             self.status.emit(f"ERRO no FFmpeg: {e.stderr}")
             if os.path.exists(self.temp_video_path):
-                os.rename(self.temp_video_path, self.final_video_path)
+                os.rename(self.temp_video_path, self.final_video_.path)
         except FileNotFoundError:
             self.status.emit(
                 "ERRO: FFmpeg não encontrado. Verifique se está instalado e no PATH.")
